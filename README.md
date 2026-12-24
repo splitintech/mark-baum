@@ -1,6 +1,25 @@
 <p align="center"><img src="docs/brand/splitin-logo.png" alt="SplitIn" width="96" height="96"></p>
 
-# JPMC Zelle Quick Pay
+# Mark Baum · Payment journey demo
+
+**Test what a customer sees before, during and after a payment handoff.**
+
+![Payment review with a synthetic deposit, a journey selector and payment method options](docs/screenshots/overview.png)
+
+*The in-memory React demo uses a fictional property owner. No bank connection or real transfer is involved.*
+
+[Try the demo](#local-development) · [What works](#what-works) · [Integration points](#package-entry-points) · [Limits](#status-and-scope)
+
+## Walk through a practice payment
+
+Use the sample deposit to review the wording a tenant sees, test how the host handles a return from a banking app or check what happens after an interrupted submission. This is an independent development kit. It cannot initiate a real JPMC transfer.
+
+1. Follow the installation instructions and build the package. Start the service in synthetic mode with `SYNTHETIC_DEMO=1 npm run service` and run `npm run demo` in a second terminal.
+2. Visit `http://127.0.0.1:4320`. Check the synthetic banner, amount and recipient. Choose a journey version before starting an attempt.
+3. Follow the handoff and return to the host. Compare the displayed state with the synthetic receipt controls. Returning to the app alone does not establish that funds arrived.
+4. Restart the in-memory service for a clean run. For recovery tests, use the documented PostgreSQL setup and compare the stored attempt and follow-up events.
+
+### Package scope
 
 Independent TypeScript and React orchestration for direct-to-recipient payment journeys.
 The package keeps browser UI, server state, payment evidence and provider adapters separate.
@@ -24,8 +43,8 @@ Use Node.js 22 or later and npm. React UI consumers need React and React DOM 18 
 PostgreSQL is optional for the in-memory demo and required for the reference durable store.
 
 ```sh
-git clone https://github.com/splitintech/jpmc-zelle-quick-pay.git
-cd jpmc-zelle-quick-pay
+git clone https://github.com/splitintech/mark-baum.git
+cd mark-baum
 npm ci
 npm run typecheck
 npm test
