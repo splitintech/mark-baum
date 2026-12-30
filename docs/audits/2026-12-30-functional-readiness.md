@@ -10,7 +10,7 @@ The TypeScript library, React surface and service persist a payment journey. Man
 
 | Workflow | Evidence at this revision | Remaining boundary |
 | --- | --- | --- |
-| Create and resume a journey | The package build and tests covered engine decisions, HTTP behavior and React state. The service example includes database migration and persistence paths. | Run the integration against the host's disposable PostgreSQL instance and verify idempotent recovery. |
+| Create and resume a journey | The package build and tests covered engine decisions, HTTP behavior and React state. A separate run of the repository’s database test passed on disposable PostgreSQL 17. | Verify idempotent recovery with the intended host and an authorised reporting source. |
 | Confirm receipt | The synthetic service can present payment states and exercise the ledger contract. A user returning from their banking app supplies a UI event only. | A real transfer requires an entitled institution adapter and authoritative reporting/reconciliation. No real funds or account data were used. |
 
 ## Verification record
@@ -18,6 +18,7 @@ The TypeScript library, React surface and service persist a payment journey. Man
 | Check | Entry point | Observed result |
 | --- | --- | --- |
 | build | `npm run build` | Passed |
+| durable-postgres | `npx --no-install vitest run tests/postgres.test.ts` | Passed · 1 passed (1) |
 | tests | `npm test` | Passed · 66 passed \| 1 skipped (67) |
 
 GitHub reported **success** on the reviewed commit.
