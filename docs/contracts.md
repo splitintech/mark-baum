@@ -10,7 +10,7 @@ The browser supplies an obligation reference. `HostAdapter.resolveContext` suppl
 
 `active`, `renew` and `abandon` support recovery. Renew/abandon are allowed only before an attempt, or abandonment after an authenticated definitive failure, full return, or full refund has reached the host ledger and all review holds are resolved. Transaction allocations remain immutable across repayment attempts. Expiring or closing a sheet does not cancel a transfer. New sessions snapshot the current destination; started sessions retain their original destination and mode. Returned, uncertain and reconciliation-held sessions cannot silently switch payment methods.
 
-Journey state and financial state are separate. `financial: received` means authenticated exact bank evidence; `applicationStatus: applied` means the host acknowledged ordered ledger delivery. Consumers must require both and `reviewRequired !== true` before advancing an obligation. Review holds take precedence over received/applied display copy. A return, a copy action, authorization, submission, QR scan or “I sent it” never meets that condition.
+Journey state and financial state are separate. `financial: received` means exact source evidence authenticated by the configured adapter. In `environment: synthetic` this is fixture evidence, displayed as such in React. `applicationStatus: applied` means the host acknowledged ordered ledger delivery. Consumers must require both and `reviewRequired !== true` before advancing an obligation. Review holds take precedence over received/applied display copy. A return, a copy action, authorization, submission, QR scan or “I sent it” never meets that condition.
 
 ## Native ledger and delivery
 
@@ -18,13 +18,13 @@ Journey state and financial state are separate. `financial: received` means auth
 
 Never create Stripe IDs, Stripe payouts for directly received money, unrelated milestone completion or fee deductions. Keep the full obligation amount. Confirmed lease/property defaults require explicit action; onboarding suggestions are separate. `resolveAutopay` requires explicit confirmation and must refuse an in-flight debit.
 
-`PostgresStore` is a serialized reference store: namespace advisory locks and JSONB tables provide transactions. It loads a namespace per transaction; implement the same contract with indexed queries or partition/archive data before high-volume use. Apply migrations through `npm run migrate`; a migration history and advisory lock make reruns safe. Migration 002 allows one active session per obligation while retaining closed history. Credentials remain server-only; PUBLIC access is revoked. MemoryStore is synthetic/non-durable.
+`PostgresStore` is a serialized reference store: namespace advisory locks and JSONB tables provide transactions. It loads a namespace per transaction; implement the same contract with indexed queries or partition/archive data before high-volume use. Apply migrations through `npm run migrate`; a migration history and advisory lock make reruns safe. Migration 002 allows one active session per obligation while retaining closed history. Migration 003 adds the synthetic host's state for reservations, authorization lookup and an ordered, idempotent ledger. It restores the earlier default synthetic namespace from active sessions and acknowledged outbox records. A legacy authorization that cannot be verified stays unresolved. The durable fixture uses a separate pool for host writes so the engine can hold its own transaction. Credentials remain server-only and PUBLIC access is revoked. MemoryStore is synthetic and non-durable.
 
 ## HTTP API
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/v1/availability?obligationId=...` | Server eligibility, supported modes, default and unavailable reasons |
+| GET | `/v1/availability?obligationId=...` | Configured environment, server eligibility, supported modes, default and unavailable reasons |
 | GET | `/v1/payment-scopes`, `/v1/receiving-scopes` | Authorized lease/property scopes |
 | GET, POST | `/v1/preferences` | Suggested or confirmed scoped method |
 | POST | `/v1/payment-method/switch` | Explicit cancellation of a verified unsubmitted competing payment setup; requires `{obligationId, confirmed:true}` |

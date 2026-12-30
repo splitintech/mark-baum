@@ -46,6 +46,7 @@ export interface ProviderCapabilities {
   evidenceReference: string | null;
 }
 export interface Availability {
+  environment?: ProviderCapabilities["environment"];
   canSwitchFromPreparedPayment?: boolean;
   eligible: boolean;
   available: boolean;
@@ -72,6 +73,7 @@ export interface PaymentSession {
   organizationId: string;
   mode: JourneyMode;
   providerId: string;
+  environment?: ProviderCapabilities["environment"];
   context: Readonly<PaymentContext>;
   recipient: Readonly<RecipientProfile>;
   journey: JourneyState;

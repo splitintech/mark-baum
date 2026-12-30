@@ -12,5 +12,6 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   external: ["react", "react-dom", "pg"],
-  splitting: false,
+  // The installed testing fixture and the HTTP handler share PaymentError identity.
+  splitting: true,
 });

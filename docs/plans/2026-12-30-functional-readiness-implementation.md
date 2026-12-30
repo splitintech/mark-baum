@@ -66,3 +66,21 @@ Disable the specific live capability if reporting or reconciliation becomes unre
 - [docs/contracts.md](https://github.com/splitintech/mark-baum/blob/148549377a0f175507af99343e9bebf7db8a5028/docs/contracts.md)
 - [docs/operations.md](https://github.com/splitintech/mark-baum/blob/148549377a0f175507af99343e9bebf7db8a5028/docs/operations.md)
 - [tests/postgres.test.ts](https://github.com/splitintech/mark-baum/blob/148549377a0f175507af99343e9bebf7db8a5028/tests/postgres.test.ts)
+
+## Implementation and acceptance record
+
+| Plan step | Outcome | Evidence or outstanding prerequisite |
+| --- | --- | --- |
+| 1. Host contract | Verified in the reference host | Availability and sessions identify the configured environment. The manual route displays reviewed instructions without an initiation call. Parallel browser returns remain unverified and generate no posting. Authoritative synthetic evidence enters through the signed fixture reporting route. |
+| 2. Durable synthetic flow | Verified in disposable PostgreSQL | The service recovers the same obligation session and reservation after restart. Durable storage keeps authorization lookups, authenticated records, operator exceptions and ordered host ledger delivery. Concurrent reports, outbox retries and duplicate callbacks produce one receipt posting. An early reversal waits for its original evidence and produces one compensating entry. An ambiguous embedded submission stays reserved through restart and refresh until definitive source evidence arrives. |
+| 3. Obtain and map banking contract | Partner approval outstanding | [Operations](../operations.md#institution-operator-handoff) maps the four disabled flags to named product, account, consent, feed and signing prerequisites. An entitled institution and the host operator must approve the contract and sandbox test scope. |
+| 4. Qualify entitled operations | Institution sandbox and pilot outstanding | No approved initiation, reporting adapter, account, source sign-off or live credentials were supplied. Synthetic test evidence exercises state transitions only. Every JPMC capability remains disabled. |
+| 5. Release and acceptance | Source install route verified | Build this source revision and install the `0.1.0-beta.4` tarball in a fresh application. The consumer test starts the installed service and uses its HTTP and React SDK contracts. The browser test verifies the reference checkout. GitHub delivery is tracked by the implementation PR. npm publication, deployed SplitIn host acceptance and the controlled banking pilot are outstanding. |
+
+SplitIn’s source uses the SDK through `zelleClient.ts` and `useZelleCheckout.tsx`: it prefixes requests through the BFF, restores the active obligation, and advances from received and applied state. The tested host here is the standalone reference checkout with a separate local ledger. Live SplitIn host configuration and institutional reporting remain outside the acceptance record.
+
+### Reproduce locally
+
+Use Node 22+ and a disposable PostgreSQL instance. Set `DATABASE_URL` and `TEST_DATABASE_URL` to that instance and run `npm run migrate`, `npm test`, `npm run test:postgres`, `npm run build`, `npm run test:browser`, and `npm run check:packed`. The browser suite requires the Chromium runtime installed by `npx playwright install chromium`. CI provisions PostgreSQL 17 and repeats these checks.
+
+Verification on Node 24.13.0 and isolated PostgreSQL 17.11 recorded 67 passing tests and a separate passing PostgreSQL integration check. The database process itself was restarted after a verified synthetic posting. A fresh connection recovered the same applied session and ledger entry, and replay added zero entries. The Chromium check covered 320, 390 and 1280 px layouts, manual pending state across a service restart and the embedded synthetic receipt. The installed tarball check exercised five ESM and CommonJS entry points plus CSS, repeated all three migrations, and checked the HTTP, operator and reversal paths against PostgreSQL.

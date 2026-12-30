@@ -6,7 +6,7 @@
 
 ![Payment review with a synthetic deposit, a journey selector and payment method options](docs/screenshots/overview.png)
 
-*The in-memory React demo uses a fictional property owner. No bank connection or real transfer is involved.*
+*The React demo uses a fictional property owner and can persist its synthetic ledger in PostgreSQL. No bank connection or real transfer is involved.*
 
 [Try the demo](#local-development) · [What works](#what-works) · [Integration points](#package-entry-points) · [Limits](#status-and-scope)
 
@@ -33,9 +33,9 @@ an approved bank reporting source or a tenant-authorized JPMC initiation adapter
 All JPMC capabilities remain false. A handoff, browser return or accepted submission
 is not proof that funds were received.
 
-This standalone migration preserves package names, entry points, migrations and existing
-behavior. It does not publish to npm or activate banking capabilities. Use a local build
-and packed artifact for development until a registry release is verified.
+Use the approved Git revision and a locally packed tarball for development. The package
+keeps its existing name and version. The approved source and installed artifact qualify
+the synthetic flow. Institutional initiation and reporting remain disabled.
 
 ## Requirements and installation
 
@@ -66,7 +66,7 @@ npm install /absolute/path/splitin-jpmc-zelle-quick-pay-0.1.0-beta.4.tgz
 | `@splitin/jpmc-zelle-quick-pay/react` | Payment cards and React journey components |
 | `@splitin/jpmc-zelle-quick-pay/styles.css` | Component styles and theme variables |
 | `@splitin/jpmc-zelle-quick-pay/server` | Payment engine, stores and authenticated HTTP handler |
-| `@splitin/jpmc-zelle-quick-pay/providers/jpmc` | Provider capability interfaces and adapters |
+| `@splitin/jpmc-zelle-quick-pay/providers/jpmc` | Disabled JPMC capabilities and qualification requirements |
 | `@splitin/jpmc-zelle-quick-pay/testing` | Synthetic fixtures and test helpers |
 
 Keep server and testing exports out of browser bundles. Consumers own identity,
@@ -100,7 +100,7 @@ SYNTHETIC_DEMO=1 npm run service
 npm run demo
 ```
 
-Open http://127.0.0.1:4320. The banner and receipt control explicitly identify synthetic data. Switch journey versions only before starting an attempt; restart the service for a fresh in-memory synthetic fixture. No banking credentials are needed. Synthetic endpoints are unavailable in the non-synthetic service.
+Open http://127.0.0.1:4320. The banner, handoff and receipts identify the synthetic source. Switch journey versions before starting an attempt. Restart the in-memory service for a fresh fixture. The loopback-only synthetic service refuses `NODE_ENV=production`.
 
 Optional persistent demo:
 
@@ -110,12 +110,15 @@ DATABASE_URL=postgres://zelle:local-development-only@127.0.0.1:54329/zelle npm r
 DATABASE_URL=postgres://zelle:local-development-only@127.0.0.1:54329/zelle SYNTHETIC_DEMO=1 npm run service
 ```
 
-Use the exact database/user/password in `compose.yaml` if you change it. Set `TEST_DATABASE_URL` to a disposable Postgres database for integration tests; tests create the package schema and delete their test namespace. Never point tests at a production database.
+For the durable demo, restart with the same `ZELLE_NAMESPACE` (default `synthetic`) to restore the journey and ledger. Select a different namespace for a fresh sample obligation. Set `TEST_DATABASE_URL` to a disposable PostgreSQL instance for the integration suites. They apply the repository migrations and remove their own fixture namespaces.
 
 ```sh
-TEST_DATABASE_URL=postgres://... npm run test:postgres
+export TEST_DATABASE_URL=postgres://zelle:local-development-only@127.0.0.1:54329/zelle
+DATABASE_URL="$TEST_DATABASE_URL" npm run migrate
+npm run test:postgres
 npx playwright install chromium
 npm run test:browser
+npm run check:packed
 ```
 
 ## Consumer exports
