@@ -120,17 +120,18 @@ export function createJourneyClient(
   };
 }
 export function paymentStatusLabel(session: PaymentSession): string {
-  if (session.reviewRequired) return "Payment needs bank reconciliation";
+  const synthetic = session.environment === "synthetic";
+  if (session.reviewRequired) return synthetic ? "Synthetic payment needs reconciliation" : "Payment needs bank reconciliation";
   if (session.financial === "received")
-    return "Bank-confirmed payment received";
-  if (session.financial === "returned") return "Payment returned";
-  if (session.financial === "refunded") return "Payment refunded";
+    return synthetic ? "Synthetic payment received" : "Bank-confirmed payment received";
+  if (session.financial === "returned") return synthetic ? "Synthetic payment returned" : "Payment returned";
+  if (session.financial === "refunded") return synthetic ? "Synthetic payment refunded" : "Payment refunded";
   if (session.financial === "uncertain")
     return "Payment status is uncertain. Check confirmation before paying again.";
   if (session.financial === "failed") return "Payment failed";
   return session.journey === "review"
     ? "Review your payment"
-    : "Awaiting bank confirmation";
+    : synthetic ? "Awaiting synthetic confirmation" : "Awaiting bank confirmation";
 }
 const errorMessage = (error: unknown) =>
   error instanceof Error
@@ -344,6 +345,7 @@ export function ZellePaymentJourney({
           ) : null}
           {session ? (
             <>
+              {session.environment === "synthetic" ? <p className="zqp-note">Simulation only. No money will move.</p> : null}
               <p className="zqp-status" role="status">
                 {paymentStatusLabel(session)}
               </p>
@@ -372,11 +374,8 @@ export function ZellePaymentJourney({
                 </dt>
                 <dd>{session.recipient.identity.value}</dd>
               </dl>
-              {session.financial === "received" ? (
-                <p>
-                  The bank has confirmed receipt. Your payment record will
-                  update after reconciliation is applied.
-                </p>
+              {session.financial === "received" && !session.reviewRequired && session.environment !== "synthetic" ? (
+                <p>The bank has confirmed receipt. Your payment record will update after reconciliation is applied.</p>
               ) : null}
               <ZelleReceipt session={session} />
               {["failed", "returned", "refunded"].includes(session.financial) && session.applicationStatus === "applied" && !session.reviewRequired && !session.closedAt ? <button type="button" className="zqp-secondary" disabled={busy} onClick={() => void run(() => client.abandon(session.id), value => { setSession(value); close(); })}>Close resolved attempt to choose a payment method</button> : null}
@@ -415,7 +414,7 @@ export function ZellePaymentJourney({
                   >
                     {session.mode === "bank_app"
                       ? "Continue to banking instructions"
-                      : "Authorize with your bank"}
+                      : session.environment === "synthetic" ? "Simulate authorization" : "Authorize with your bank"}
                   </button>
                 </>
               ) : null}
@@ -425,8 +424,9 @@ export function ZellePaymentJourney({
               !session.reviewRequired ? (
                 <>
                   <p>
-                    {instructions?.instructions ??
-                      "Open your banking app, choose Zelle, and verify the recipient and exact amount before sending. Return here for confirmation."}
+                    {session.environment === "synthetic"
+                      ? "Review the fictional recipient and amount, then return to continue the simulation. No transfer is needed."
+                      : instructions?.instructions ?? "Open your banking app, choose Zelle, and verify the recipient and exact amount before sending. Return here for confirmation."}
                   </p>
                   <div className="zqp-actions">
                     <button
@@ -482,11 +482,12 @@ export function ZellePaymentJourney({
                       )
                     }
                   >
-                    I returned from my bank
+                    {session.environment === "synthetic" ? "Simulate return from banking app" : "I returned from my bank"}
                   </button>
                   <p className="zqp-note">
-                    Returning does not confirm payment. Wait for bank
-                    verification before paying again.
+                    {session.environment === "synthetic"
+                      ? "The return leaves the simulation pending until a synthetic report arrives."
+                      : "Returning does not confirm payment. Wait for bank verification before paying again."}
                   </p>
                 </>
               ) : null}
@@ -501,7 +502,7 @@ export function ZellePaymentJourney({
                     void run(() => client.initiate(session.id), setSession)
                   }
                 >
-                  Confirm Zelle payment
+                  {session.environment === "synthetic" ? "Submit synthetic payment" : "Confirm Zelle payment"}
                 </button>
               ) : null}
               {session.journey !== "review" ? (
@@ -700,12 +701,18 @@ export function ZelleRecipientSetup({
 
 export function ZelleReceipt({ session }: { session: PaymentSession }) {
   if (!["received", "returned", "refunded"].includes(session.financial)) return null;
-  return <section className="zqp-receipt" aria-label="Bank payment receipt">
-    <h3>Bank payment receipt</h3>
-    <p>{session.financial === "received" ? "Bank-confirmed receipt" : session.financial === "returned" ? "Bank-confirmed return" : "Bank-confirmed refund"}</p>
+  const synthetic = session.environment === "synthetic";
+  const title = synthetic ? "Synthetic payment receipt" : "Bank payment receipt";
+  return <section className="zqp-receipt" aria-label={title}>
+    <h3>{title}</h3>
+    {!session.reviewRequired ? <p>{synthetic ? "Synthetic source report" : session.financial === "received" ? "Bank-confirmed receipt" : session.financial === "returned" ? "Bank-confirmed return" : "Bank-confirmed refund"}</p> : null}
     <p>{session.context.purpose === "security_deposit" ? "Security deposit" : "Monthly rent"} · {new Intl.NumberFormat("en-US", {style:"currency",currency:session.context.currency}).format(session.context.amountMinor / 100)}</p>
     <p>{session.recipient.displayName} · {new Date(session.updatedAt).toLocaleString()}</p>
     <p className="zqp-note">Reference: {session.id}</p>
-    <p>{session.reviewRequired ? "Bank records need review before this payment can be confirmed." : session.applicationStatus === "applied" ? "Applied to your payment record" : "Bank receipt verified; updating your payment record"}</p>
+    <p>{session.reviewRequired
+      ? synthetic ? "Synthetic source records need review." : "Bank records need review before this payment can be confirmed."
+      : session.applicationStatus === "applied"
+        ? synthetic ? "Applied to the synthetic ledger" : "Applied to your payment record"
+        : synthetic ? "Synthetic report recorded. Ledger application is pending." : "Bank receipt verified; updating your payment record"}</p>
   </section>;
 }

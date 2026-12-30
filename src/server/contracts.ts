@@ -49,6 +49,7 @@ export interface StoreState {
       action: string;
       subjectId: string;
       at: string;
+      reason?: string;
     }
   >;
 }

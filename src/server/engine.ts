@@ -24,7 +24,7 @@ export class PaymentEngine {
   private now() {
     return (this.options.now?.() ?? new Date()).toISOString();
   }
-  private audit(s: StoreState, actor: string, action: string, subject: string) {
+  private audit(s: StoreState, actor: string, action: string, subject: string, reason?: string) {
     const id = randomUUID();
     s.audit[id] = {
       id,
@@ -32,7 +32,13 @@ export class PaymentEngine {
       action,
       subjectId: subject,
       at: this.now(),
+      ...(reason ? { reason } : {}),
     };
+  }
+  private withEnvironment(session: PaymentSession) {
+    if (session.providerId === this.options.provider.capabilities.providerId)
+      session.environment ??= this.options.environment;
+    return session;
   }
   private session(s: StoreState, actor: Actor, id: string) {
     const session = s.sessions[id];
@@ -42,7 +48,7 @@ export class PaymentEngine {
       session.context.payerId !== actor.id
     )
       throw new PaymentError("session_not_found", 404);
-    return session;
+    return this.withEnvironment(session);
   }
   private async context(actor: Actor, obligationId: string, forSwitch = false) {
     assertId(actor.id);
@@ -109,7 +115,7 @@ export class PaymentEngine {
               session.recipient.receivingUserId === actor.id),
         )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        ,
+        .map(session => this.withEnvironment(session)),
     );
   }
   async create(actor: Actor, obligationId: string, mode: JourneyMode) {
@@ -142,6 +148,7 @@ export class PaymentEngine {
         organizationId: actor.organizationId,
         mode,
         providerId: this.options.provider.capabilities.providerId,
+        environment: this.options.environment,
         context: structuredClone(resolved.context),
         recipient: structuredClone(resolved.recipient),
         journey: "review",
@@ -163,8 +170,11 @@ export class PaymentEngine {
   async active(actor: Actor, obligationId: string) {
     assertId(obligationId);
     const context = await this.options.host.resolveContext(actor, obligationId);
-    return this.options.store.transaction(async s => Object.values(s.sessions).find(v =>
-      v.organizationId === actor.organizationId && v.context.payerId === actor.id && (v.context.obligationId === obligationId || (context.canonicalId && v.context.canonicalId === context.canonicalId)) && !v.closedAt) ?? null);
+    return this.options.store.transaction(async s => {
+      const session = Object.values(s.sessions).find(v =>
+        v.organizationId === actor.organizationId && v.context.payerId === actor.id && (v.context.obligationId === obligationId || (context.canonicalId && v.context.canonicalId === context.canonicalId)) && !v.closedAt);
+      return session ? this.withEnvironment(session) : null;
+    });
   }
   private assertUnstarted(value: PaymentSession) {
     if (value.closedAt || value.submissionStartedAt || value.reviewRequired || value.financial !== "unverified" || !["review", "authorized"].includes(value.journey))
@@ -182,7 +192,7 @@ export class PaymentEngine {
       const nextId = createHash("sha256").update(key(id, "renew")).digest("hex");
       await this.options.host.replaceReservation(actor, previous.context, id, resolved.context, nextId);
       previous.closedAt = this.now();
-      const next: PaymentSession = { id: nextId, organizationId: actor.organizationId, mode, providerId: this.options.provider.capabilities.providerId,
+      const next: PaymentSession = { id: nextId, organizationId: actor.organizationId, mode, providerId: this.options.provider.capabilities.providerId, environment: this.options.environment,
         context: structuredClone(resolved.context), recipient: structuredClone(resolved.recipient), journey: "review", financial: "unverified",
         createdAt: this.now(), updatedAt: this.now(), expiresAt: new Date(Date.parse(this.now()) + 1800000).toISOString() };
       s.sessions[nextId] = next;
@@ -252,7 +262,10 @@ export class PaymentEngine {
     const links = (await this.options.provider.handoff?.(current)) ?? {};
     const bankUrl = this.safeUrl(links.bankUrl);
     const qrImageUrl = this.safeUrl(links.qrImageUrl);
-    const prepared = { instructions: "Open your banking app, choose Zelle, verify the recipient and amount, then send. Return here to check bank confirmation.", bankUrl, qrImageUrl, reference: links.reference };
+    const instructions = current.environment === "synthetic"
+      ? "Review the fictional recipient and amount, then return to continue the simulation. No transfer is needed."
+      : "Open your banking app, choose Zelle, verify the recipient and amount, then send. Return here to check bank confirmation.";
+    const prepared = { instructions, bankUrl, qrImageUrl, reference: links.reference };
     if (prepared.reference !== undefined && (typeof prepared.reference !== "string" || prepared.reference.length > 250)) throw new PaymentError("invalid_handoff_reference");
     const session = await this.options.store.transaction(async (s) => {
       const value = this.session(s, actor, id);
@@ -270,8 +283,9 @@ export class PaymentEngine {
   async reportReturn(actor: Actor, id: string) {
     return this.options.store.transaction(async (s) => {
       const value = this.session(s, actor, id);
-      if (value.journey === "review")
+      if (value.mode !== "bank_app" || value.closedAt || value.journey === "review")
         throw new PaymentError("handoff_not_started");
+      if (value.returnReportedAt) return value;
       value.returnReportedAt = this.now();
       value.updatedAt = this.now();
       if (value.financial === "unverified")
@@ -603,7 +617,11 @@ export class PaymentEngine {
       await this.options.store.transaction(async s => {
         const stored = s.outbox[event.id]!;
         const session = s.sessions[event.sessionId];
-        if (stored.deliveredAt || (session?.reviewRequired && event.type === "payment_received")) return;
+        if (stored.deliveredAt) return;
+        if (session?.reviewRequired && event.type === "payment_received") {
+          blocked.add(event.sessionId);
+          return;
+        }
         try {
           const { attempts: _attempts, lastError: _lastError, deliveredAt: _deliveredAt, ...applicationEvent } = stored;
           await this.options.host.applyEvent(applicationEvent, session ? structuredClone(session) : undefined);
@@ -664,6 +682,7 @@ export class PaymentEngine {
       if (!exception || !session || session.organizationId !== actor.organizationId) throw new PaymentError("exception_not_found", 404);
       const event = s.events[exception.eventKey ?? exception.id];
       if (!event) throw new PaymentError("exception_not_found", 404);
+      this.audit(s, actor.id, "operator_evidence_replay", exceptionId, reason.trim());
       return { session, event, records: Object.values(s.events).filter(v => v.sessionId === session.id) };
     });
     if (!this.options.provider.reviewException) {
@@ -766,7 +785,7 @@ export class PaymentEngine {
     return this.options.store.transaction(async s => {
       const session = s.sessions[id];
       if (!session || session.organizationId !== actor.organizationId || (session.context.payerId !== actor.id && session.recipient.receivingUserId !== actor.id)) throw new PaymentError("session_not_found", 404);
-      return { session, events: Object.values(s.outbox).filter(v => v.sessionId === id && v.type !== "payment_exception") };
+      return { session: this.withEnvironment(session), events: Object.values(s.outbox).filter(v => v.sessionId === id && v.type !== "payment_exception") };
     });
   }
   async getPreference(

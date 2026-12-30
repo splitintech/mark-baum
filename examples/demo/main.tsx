@@ -33,14 +33,6 @@ function App() {
     [sessionId, setSessionId] = useState(""),
     [status, setStatus] = useState(""),
     [dark, setDark] = useState(false);
-  const capturingClient = {
-    ...client,
-    create: async (id: string, journey: JourneyMode) => {
-      const value = await client.create(id, journey);
-      setSessionId(value.id);
-      return value;
-    },
-  };
   return (
     <main data-theme={dark ? "dark" : "light"}>
       <div className="demo-banner">
@@ -88,7 +80,8 @@ function App() {
       </p>
       {selected === "zelle" ? (
         <ZellePaymentJourney
-          client={capturingClient}
+          client={client}
+          onSessionChange={(session) => setSessionId(session.id)}
           obligationId="synthetic-deposit"
           mode={mode}
           onReceived={(_session: PaymentSession) =>
@@ -118,8 +111,7 @@ function App() {
         </button>
         <p role="status">{status}</p>
         <p>
-          Restart the service to reset the fixture and test the other journey
-          mode.
+          Use a fresh fixture namespace to switch modes with PostgreSQL.
         </p>
       </section>
     </main>

@@ -7,8 +7,9 @@ import {
   createPaymentHandler,
   type Authenticate,
   type EngineOptions,
+  PaymentError,
 } from "@splitin/jpmc-zelle-quick-pay/server";
-import { createSyntheticFixture } from "@splitin/jpmc-zelle-quick-pay/testing";
+import { createSyntheticFixture, PostgresSyntheticState } from "@splitin/jpmc-zelle-quick-pay/testing";
 
 const synthetic = process.env.SYNTHETIC_DEMO === "1";
 if (synthetic && process.env.NODE_ENV === "production")
@@ -16,9 +17,16 @@ if (synthetic && process.env.NODE_ENV === "production")
 const pool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL })
   : null;
+const syntheticPool = synthetic && pool ? new Pool({ connectionString: process.env.DATABASE_URL }) : null;
+const syntheticNamespace = process.env.ZELLE_NAMESPACE ?? "synthetic";
 const fixture = synthetic
   ? createSyntheticFixture(
-      pool ? new PostgresStore(pool, "synthetic") : undefined,
+      pool ? new PostgresStore(pool, syntheticNamespace) : undefined,
+      {
+        state: syntheticPool ? new PostgresSyntheticState(syntheticPool, syntheticNamespace) : undefined,
+        separateOperator: true,
+        uncertainSubmission: process.env.SYNTHETIC_SUBMISSION_UNCERTAIN === "1",
+      },
     )
   : null;
 let engine: PaymentEngine;
@@ -26,9 +34,11 @@ let authenticate: Authenticate;
 if (fixture) {
   engine = fixture.engine;
   authenticate = async (request) => {
-    if (request.headers.get("x-demo-token") !== "synthetic-ui")
-      throw new Error("demo authentication required");
-    return fixture.actor;
+    switch (request.headers.get("x-demo-token")) {
+      case "synthetic-ui": return fixture.actor;
+      case "synthetic-operator": return fixture.operator;
+      default: throw new PaymentError("unauthorized", 401);
+    }
   };
 } else {
   if (!pool || !process.env.ZELLE_ADAPTER_MODULE)
@@ -78,8 +88,11 @@ const server = createServer(async (req, res) => {
         return;
       }
       const { sessionId } = JSON.parse(raw.toString());
-      const session = await engine.get(fixture.actor, sessionId);
-      await fixture.ingest(fixture.receipt(session));
+      const { session, events } = await engine.receipt(fixture.actor, sessionId);
+      const report = fixture.receipt(session);
+      // Reuse the report timestamp if this fixture was confirmed before stable defaults.
+      const prior = events.find(event => event.type === "payment_received" && event.sourceEventId === report.eventId);
+      await fixture.ingest(prior ? { ...report, occurredAt: prior.occurredAt } : report);
       await engine.tick();
       res.writeHead(200, {
         "content-type": "application/json",
@@ -120,7 +133,7 @@ server.listen(
   () =>
     console.log(
       synthetic
-        ? `SYNTHETIC ONLY service http://127.0.0.1:${port}`
+        ? `SYNTHETIC ONLY service http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`
         : `Zelle private service listening on ${port}`,
     ),
 );
@@ -128,6 +141,6 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.on(signal, () => {
     clearInterval(timer);
     server.close(() => {
-      void pool?.end();
+      void Promise.all([pool?.end(), syntheticPool?.end()]);
     });
   });

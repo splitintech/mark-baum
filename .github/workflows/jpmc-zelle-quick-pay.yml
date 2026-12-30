@@ -38,7 +38,11 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run migrate
+        env:
+          DATABASE_URL: postgres://zelle:test_only@127.0.0.1:5432/zelle_test
       - run: npm test
+      - run: npm run test:postgres
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser

@@ -66,6 +66,7 @@ export function availability(
     modes.push("embedded");
   if (!modes.length) reasons.push(UNAVAILABLE_REASON);
   return {
+    environment: capabilities.environment,
     eligible,
     available: reasons.length === 0,
     reasons,

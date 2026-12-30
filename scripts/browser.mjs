@@ -1,8 +1,28 @@
 import { mkdir } from 'node:fs/promises';
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { Pool } from "pg";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 const children = [];
+const database = process.env.TEST_DATABASE_URL ?? "";
+const manualNamespace = "browser-manual-" + randomUUID();
+const embeddedNamespace = "browser-embedded-" + randomUUID();
+const serviceEnv = {
+  SYNTHETIC_DEMO: "1", PORT: "4319", NODE_ENV: "test", DATABASE_URL: database,
+};
+function startService(namespace) {
+  return start("node_modules/tsx/dist/cli.mjs", ["examples/service/main.ts"], {
+    ...serviceEnv, ZELLE_NAMESPACE: namespace,
+  });
+}
+async function stop(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  await exited;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function start(file, args, env = {}) {
   const child = spawn(process.execPath, [file, ...args], {
@@ -26,11 +46,10 @@ async function ready(url) {
 }
 let browser;
 try {
-  const service = start(
-    "node_modules/tsx/dist/cli.mjs",
-    ["examples/service/main.ts"],
-    { SYNTHETIC_DEMO: "1", PORT: "4319", NODE_ENV: "test", DATABASE_URL: "" },
-  );
+  if (database) execFileSync(process.execPath, ["node_modules/tsx/dist/cli.mjs", "examples/service/migrate.ts"], {
+    env: { ...process.env, DATABASE_URL: database }, stdio: "inherit",
+  });
+  let service = startService(manualNamespace);
   start("node_modules/vite/bin/vite.js", [
     "--config",
     "examples/demo/vite.config.ts",
@@ -97,11 +116,11 @@ try {
   await page
     .getByRole("button", { name: "Continue to banking instructions" })
     .click();
-  await page.getByRole("button", { name: "I returned from my bank" }).click();
-  await page.getByText("Awaiting bank confirmation", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Simulate return from banking app" }).click();
+  await page.getByText("Awaiting synthetic confirmation", { exact: true }).waitFor();
   assert.equal(
     await page
-      .getByText("Bank-confirmed payment received", { exact: true })
+      .getByText("Synthetic payment received", { exact: true })
       .count(),
     0,
   );
@@ -112,25 +131,30 @@ try {
       .getByRole("button", { name: "Continue with Zelle" })
       .evaluate((node) => node === document.activeElement),
   );
+  if (database) {
+    await stop(service);
+    service = startService(manualNamespace);
+    await ready("http://127.0.0.1:4319");
+    await page.reload();
+    await page.getByRole("button", { name: "Continue with Zelle" }).click();
+    await page.getByText("Awaiting synthetic confirmation", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Close payment" }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+  }
   await page
     .getByRole("button", { name: "Simulate verified bank receipt" })
     .click();
   await page.getByRole("button", { name: "Continue with Zelle" }).click();
   await page
-    .getByText("Bank-confirmed payment received", { exact: true })
+    .getByText("Synthetic payment received", { exact: true })
     .waitFor();
+  await page.getByText("Applied to the synthetic ledger", { exact: true }).waitFor();
   await page.goBack();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   // Reset synthetic data between V1 and V2, preserving one mode per obligation.
-  service.kill("SIGTERM");
-  await new Promise((resolve) => service.once("exit", resolve));
-  start("node_modules/tsx/dist/cli.mjs", ["examples/service/main.ts"], {
-    SYNTHETIC_DEMO: "1",
-    PORT: "4319",
-    NODE_ENV: "test",
-    DATABASE_URL: "",
-  });
+  await stop(service);
+  service = startService(embeddedNamespace);
   await ready("http://127.0.0.1:4319");
   await page.reload();
   await page.getByRole("combobox").selectOption("embedded");
@@ -141,12 +165,12 @@ try {
       name: "I checked the recipient and exact amount.",
     })
     .check();
-  await page.getByRole("button", { name: "Authorize with your bank" }).click();
-  await page.getByRole("button", { name: "Confirm Zelle payment" }).click();
-  await page.getByText("Awaiting bank confirmation", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Simulate authorization" }).click();
+  await page.getByRole("button", { name: "Submit synthetic payment" }).click();
+  await page.getByText("Awaiting synthetic confirmation", { exact: true }).waitFor();
   assert.equal(
     await page
-      .getByText("Bank-confirmed payment received", { exact: true })
+      .getByText("Synthetic payment received", { exact: true })
       .count(),
     0,
   );
@@ -154,14 +178,23 @@ try {
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Simulate verified bank receipt" }).click();
   await page.getByRole("button", { name: "Continue with Zelle" }).click();
-  await page.getByText("Bank-confirmed payment received", { exact: true }).waitFor();
-  await page.getByText("Applied to your payment record", { exact: true }).waitFor();
+  await page.getByText("Synthetic payment received", { exact: true }).waitFor();
+  await page.getByText("Applied to the synthetic ledger", { exact: true }).waitFor();
   assert(await page.getByRole("dialog").evaluate(node=>node.scrollWidth<=node.clientWidth+1), "Receipt must fit the mobile dialog");
   assert.deepEqual(errors, []);
   console.log(
-    "Browser acceptance passed: square grids, mobile overlay, focus/back, V1 unverified return + receipt, V2 confirmation + verified receipt + application. SYNTHETIC ONLY.",
+    `Browser acceptance passed: square grids, mobile overlay, focus/back, V1 unverified return ${database ? "+ reload after service restart " : ""}+ synthetic receipt, V2 submission + synthetic receipt + ledger. SYNTHETIC ONLY.`,
   );
 } finally {
   await browser?.close();
-  for (const child of children) child.kill("SIGTERM");
+  await Promise.all(children.map(stop));
+  if (database) {
+    const pool = new Pool({ connectionString: database });
+    try {
+      for (const table of ["sessions", "preferences", "recipients", "events", "allocations", "outbox", "exceptions", "audit", "synthetic_fixture"])
+        await pool.query(`DELETE FROM zelle_quick_pay.${table} WHERE namespace = ANY ($1)`, [[manualNamespace, embeddedNamespace]]);
+    } finally {
+      await pool.end();
+    }
+  }
 }

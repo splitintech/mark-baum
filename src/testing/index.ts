@@ -1,4 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { emptySyntheticState, type SyntheticStateStore } from "./state";
+
+export { PostgresSyntheticState, type SyntheticStateStore } from "./state";
 import { PaymentEngine } from "../server/engine";
 import { MemoryStore } from "../server/memory";
 import {
@@ -47,12 +51,20 @@ export const demoRecipient: RecipientProfile = {
 };
 export function createSyntheticFixture(
   store: PaymentStore = new MemoryStore(),
+  options: {
+    state?: SyntheticStateStore;
+    separateOperator?: boolean;
+    uncertainSubmission?: boolean;
+  } = {},
 ) {
   const context = structuredClone(demoContext);
   const recipient = structuredClone(demoRecipient);
   const delivered = new Map<string, ApplicationEvent>();
   const secret = "synthetic-only-not-a-bank-credential";
-  const reservations = new Map<string, string>();
+  const memory = emptySyntheticState();
+  const state: SyntheticStateStore = options.state ?? { async transaction(action) { return action(memory); } };
+  const operator = options.separateOperator ? { ...demoActor, id: "synthetic-operator" } : demoActor;
+  const reservationKey = (value: PaymentContext) => JSON.stringify([demoActor.organizationId, value.canonicalId ?? value.obligationId]);
   const host: HostAdapter = {
     async resolveContext(actor, id) {
       if (
@@ -87,25 +99,57 @@ export function createSyntheticFixture(
         throw new PaymentError("autopay_conflict");
     },
     async reserveObligation(_actor, value, id) {
-      const existing = reservations.get(value.obligationId);
-      if (existing && existing !== id)
-        throw new PaymentError("obligation_reserved");
-      reservations.set(value.obligationId, id);
+      await state.transaction(({ reservations }) => {
+        const key = reservationKey(value);
+        if (reservations[key] && reservations[key] !== id) throw new PaymentError("obligation_reserved");
+        reservations[key] = id;
+      });
     },
-    async releaseObligation(_actor, context, id) { if (reservations.get(context.obligationId) === id) reservations.delete(context.obligationId); },
-    async replaceReservation(_actor, previous, previousId, context, id) {
-      const existing = reservations.get(previous.obligationId);
-      if (existing && existing !== previousId && existing !== id) throw new PaymentError("obligation_reserved");
-      reservations.set(context.obligationId, id);
+    async releaseObligation(_actor, value, id) {
+      await state.transaction(({ reservations }) => {
+        const key = reservationKey(value);
+        if (reservations[key] === id) delete reservations[key];
+      });
     },
-    async authorizeOperator(actor) { if (actor.id !== demoActor.id) throw new PaymentError("operator_forbidden", 403); },
-    async applyEvent(event) {
+    async replaceReservation(_actor, previous, previousId, value, id) {
+      await state.transaction(({ reservations }) => {
+        const oldKey = reservationKey(previous);
+        const newKey = reservationKey(value);
+        if ((reservations[oldKey] && reservations[oldKey] !== previousId && reservations[oldKey] !== id) ||
+            (reservations[newKey] && reservations[newKey] !== previousId && reservations[newKey] !== id))
+          throw new PaymentError("obligation_reserved");
+        delete reservations[oldKey];
+        reservations[newKey] = id;
+      });
+    },
+    async authorizeOperator(actor) {
+      if (actor.id !== operator.id || actor.organizationId !== operator.organizationId)
+        throw new PaymentError("operator_forbidden", 403);
+    },
+    async applyEvent(event, session) {
+      if (options.state) {
+        await state.transaction(({ ledger }) => {
+          if (!session || session.id !== event.sessionId ||
+              session.organizationId !== event.organizationId ||
+              session.context.obligationId !== event.obligationId)
+            throw new PaymentError("synthetic_ledger_scope_mismatch");
+          const previous = ledger.find(item => item.id === event.id);
+          if (previous) {
+            if (!isDeepStrictEqual(previous, event)) throw new PaymentError("synthetic_ledger_event_conflict");
+            return;
+          }
+          const predecessors = ledger.filter(item => item.sessionId === event.sessionId && item.sequence < event.sequence);
+          if (predecessors.length !== event.sequence - 1 ||
+              ledger.some(item => item.sessionId === event.sessionId && item.sequence === event.sequence))
+            throw new PaymentError("synthetic_ledger_sequence");
+          ledger.push(event);
+        });
+      }
       delivered.set(event.id, event);
     },
   };
   const sign = (raw: string) =>
     createHmac("sha256", secret).update(raw).digest("hex");
-  const authorizations = new Map<string, import("../server/contracts").AuthorizationResult>();
   const provider: PaymentProvider = {
     capabilities: {
       providerId: "synthetic-jpmc",
@@ -127,15 +171,21 @@ export function createSyntheticFixture(
       return JSON.parse(Buffer.from(raw).toString()) as BankReceipt[];
     },
     async authorize(session) {
-      const result = { authorizationId: "synthetic-authorization-" + session.authorizationAttemptId, expiresAt: new Date(Date.now() + 300000).toISOString() };
-      authorizations.set(session.authorizationAttemptId!, result);
-      return result;
+      return state.transaction(({ authorizations }) =>
+        authorizations[session.authorizationAttemptId!] ??= {
+          authorizationId: "synthetic-authorization-" + session.authorizationAttemptId,
+          expiresAt: new Date(Date.now() + 300000).toISOString(),
+        },
+      );
     },
     async recoverAuthorization(session) {
-      const authorization = authorizations.get(session.authorizationAttemptId!);
-      return authorization ? { status: "found", authorization } : { status: "not_found", noTransferConfirmed: true };
+      const authorization = await state.transaction(({ authorizations }) => authorizations[session.authorizationAttemptId!]);
+      if (authorization) return { status: "found", authorization };
+      // Missing history in a durable fixture may include an interrupted or legacy attempt.
+      return options.state ? { status: "unknown" } : { status: "not_found", noTransferConfirmed: true };
     },
     async initiate(session) {
+      if (options.uncertainSubmission) throw new Error("Simulated lost submission response");
       return { paymentId: "synthetic-payment-" + session.id };
     },
   };
@@ -143,6 +193,7 @@ export function createSyntheticFixture(
     store,
     host,
     provider,
+    organizationId: demoActor.organizationId,
     environment: "synthetic",
     enabled: { bankApp: true, embedded: true },
   });
@@ -160,7 +211,8 @@ export function createSyntheticFixture(
     currency: session.context.currency,
     status: "received",
     rawStatus: "SYNTHETIC_RECEIVED",
-    occurredAt: new Date().toISOString(),
+    // Stable defaults make the same generated source report identical after restart.
+    occurredAt: session.createdAt,
     reportingConnectionId: session.recipient.reportingConnectionId!,
     ...overrides,
   });
@@ -176,6 +228,8 @@ export function createSyntheticFixture(
     host,
     provider,
     actor: demoActor,
+    operator,
+    ledger: () => state.transaction(({ ledger }) => options.state ? structuredClone(ledger) : [...delivered.values()]),
     context,
     recipient,
     delivered,
